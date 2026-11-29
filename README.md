@@ -78,6 +78,20 @@ Work is assigned to the cheapest tier that can do it honestly
 | **T2** | A general model behind the ladder | Type, effort and category **only when T0 abstains** |
 | **T3** | Ask the person | When every tier abstains, rather than guessing |
 
+### Commitments: what a miss costs
+
+Scheduled work is not ranked, and since 0.12.0 a miss means different things
+by kind (`docs/15-planner.md`, D2a):
+
+| Kind | Missed |
+|---|---|
+| `habit`, `block` | Nothing carries. The streak resets, the review shows the pattern. A planner that greets you with last week's red rows is one you stop opening. |
+| `payment`, `ritual` | Carries every day until resolved, showing how late. Stops at **15 days** and moves to the archive. An unpaid rent that silently vanishes is the opposite of useful. |
+
+A skip and a move are *resolutions*, not misses, so `scheduled` takes
+`resolved` separately from `completed` — the latter still drives streaks,
+where a skip must not count as a success.
+
 **Dates are T0 and only T0.** Guard 5 in `docs/07-harness-spec.md` is marked
 non-toggleable: any model-supplied date is rejected. A wrong date is a missed
 deadline; a wrong effort is a ranking position.
@@ -188,10 +202,26 @@ let outputs = Brain.compute(graph: graph, now: now, calendar: calendar,
 `commitments`, and `next` (the top *startable* item, not `ranked.first`:
 telling someone to start a blocked task is worse than saying nothing).
 
-**No model participates in ranking at all.** Since 0.11.0, open items of type
-`idea` or `note` are not ranked — they stay in the graph for goal links and
-dependencies, and an open idea can still block a task, but they never appear
-in the plan.
+**No model participates in ranking at all.** Two rules keep things out of it,
+and both leave the item in the graph, still able to block a task and still
+named as a blocker:
+
+- **By type** (0.11.0) — `idea` and `note` are not ranked. Capturing a thought
+  is not committing to act on it.
+- **By plan** (0.12.0) — an item with a `plannedWeek` is a **week task**:
+  already scheduled by the user, so it is not also a candidate for "what
+  next", for the same reason a commitment is not.
+
+`BrainOutputs` also carries `weekTasks` (this week's and the unarchived weeks
+before it, aged in whole weeks) and `plannedToday` (items the user planned for
+today), both as their own lists — never merged into `ranked`, which would read
+as an ordering nothing computed.
+
+**`plannedDay` is not `dueAt`.** A deadline creates pressure, climbs the
+ranking and goes overdue. A planned day is an intention: it creates none of
+that and simply stops being today. Overloading one field for both was
+considered and rejected (`docs/15-planner.md`, D6), because it would have made
+every future reader of `dueAt` check a second field to know which rule applied.
 
 ### What Brain never does
 

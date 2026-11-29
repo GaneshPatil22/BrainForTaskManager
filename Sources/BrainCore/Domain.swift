@@ -185,6 +185,39 @@ public struct Item: Hashable, Sendable, Identifiable {
     /// What doing this task involves. Orthogonal to `type`.
     /// Derived at T0 from the title when not supplied (`Category.swift`).
     public var category: Classified<TaskCategory>
+
+    /// The week this was planned into, if it is a **week task**.
+    ///
+    /// A week task is an ordinary item that the user decided to do *this week*
+    /// rather than today. It is scheduled, not ranked: `Scoring.appearsInPlan`
+    /// keeps it out of `ranked` and everything derived from it, exactly as a
+    /// commitment stays out, because "the one thing to do next" should not be
+    /// competing with a list the user has already committed to.
+    ///
+    /// Not classified, and never set by a model: planning a week is a decision,
+    /// not a guess about a sentence.
+    public var plannedWeek: CalendarWeek?
+
+    /// The day inside `plannedWeek` the user means to do it on, if they picked
+    /// one.
+    ///
+    /// **This is not `dueAt`, and the two must never be merged.** `dueAt` is a
+    /// deadline: it creates pressure, it climbs the ranking as it approaches,
+    /// and it goes overdue. `plannedDay` is an intention: it creates no
+    /// pressure, never goes overdue, and simply stops being today once the day
+    /// passes — the task stays in the week, which is where a weekly miss is
+    /// judged.
+    ///
+    /// Overloading `dueAt` for this was considered and rejected. It would have
+    /// made one field mean two different things depending on whether
+    /// `plannedWeek` was set, so every future reader of `dueAt` — the review
+    /// stats, the calendar, a notification, an iOS app not yet written — would
+    /// have to know to check a second field, and the one that forgot would
+    /// produce a bug that looks like corrupt data rather than a missing
+    /// condition. An item may of course have both: a real deadline *and* a day
+    /// you mean to get to it.
+    public var plannedDay: CalendarDay?
+
     public let createdAt: Date
     public var updatedAt: Date
 
@@ -196,6 +229,8 @@ public struct Item: Hashable, Sendable, Identifiable {
         dueAt: Classified<Date> = .unknown(),
         goalId: Classified<ULID> = .unknown(),
         category: Classified<TaskCategory>? = nil,
+        plannedWeek: CalendarWeek? = nil,
+        plannedDay: CalendarDay? = nil,
         createdAt: Date, updatedAt: Date? = nil
     ) {
         self.id = id
@@ -210,12 +245,21 @@ public struct Item: Hashable, Sendable, Identifiable {
         // and abstains rather than guessing.
         let resolvedCategory = category ?? CategoryClassifier.classify(title)
         self.category = resolvedCategory
+        // A planned day implies its week, and settles any disagreement in
+        // favour of the day — the more specific intent. Making this structural
+        // means "day outside its week" is not a state that can exist in memory,
+        // whatever a caller passes.
+        self.plannedDay = plannedDay
+        self.plannedWeek = plannedDay.map(CalendarWeek.init) ?? plannedWeek
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
     }
 
     /// Effort used by scoring. Absent effort scores as `unknown` (= medium).
     public var effortBucket: EffortBucket { effort.value ?? .unknown }
+
+    /// Planned into a week, so scheduled rather than ranked.
+    public var isWeekTask: Bool { plannedWeek != nil }
 }
 
 public struct Goal: Hashable, Sendable, Identifiable {

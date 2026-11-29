@@ -150,7 +150,14 @@ public enum Scoring {
     /// have not been shown yet — and a capture is never lost. Showing
     /// something you can dismiss is the recoverable direction.
     public static func appearsInPlan(_ item: Item) -> Bool {
-        item.type.value?.appearsInPlan ?? true
+        // A week task is scheduled, not ranked — the same separation that keeps
+        // commitments out of `ranked`. Deliberately **not** day-dependent: the
+        // rule is "has the user already planned this?", which has one answer
+        // whatever day you ask on. A day-dependent membership rule was the
+        // first design and was rejected, because it would have made `dueAt`
+        // mean two things (see `Item.plannedDay`).
+        guard !item.isWeekTask else { return false }
+        return item.type.value?.appearsInPlan ?? true
     }
 
     public static func rank(

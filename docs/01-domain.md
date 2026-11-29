@@ -71,9 +71,11 @@ What a capture becomes once it has structure. One capture may yield several.
 | `type` | `Classified<ItemType>` | `task`, `idea`, `note`, `reminder`, `link`. `idea` and `note` are kept in the graph but never ranked — see `02-scoring-spec.md`, "What the plan contains" |
 | `status` | enum | `open`, `done`, `dropped` |
 | `effort` | `Classified<EffortBucket>` | see below |
-| `dueAt` | `Classified<Date>` | **parsed by T0 code only** |
+| `dueAt` | `Classified<Date>` | **parsed by T0 code only.** A *deadline*: creates pressure, climbs the ranking, goes overdue |
 | `goalId` | `Classified<ULID>` | |
 | `category` | `Classified<TaskCategory>` | **T0, derived from the title** when not supplied |
+| `plannedWeek` | `CalendarWeek?` | set, and it is a **week task**: scheduled, never ranked (`15-planner.md`, D5). Not `Classified` — planning is a decision, not a guess |
+| `plannedDay` | `CalendarDay?` | the day inside that week the user means to do it. An *intention*, **not** a deadline: no pressure, never overdue (D6). Implies `plannedWeek` |
 | `embedding` | [Float]? | model-version-stamped |
 | `createdAt` / `updatedAt` | Date | |
 

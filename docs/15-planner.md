@@ -126,6 +126,70 @@ has. No `missed` state was added anywhere.
 not consume today's hours; counting it would shrink the day for a payment that
 takes two minutes to make.
 
+### D5 — A week task is an item, scheduled rather than ranked
+
+**Accepted 2026-11-29 (Ganesh).** Planning a week needs somewhere to put the
+things planned. Two shapes were considered: a new entity beside `Commitment`,
+or an ordinary `Item` carrying a week.
+
+**An item**, because a week task is captured the same way as everything else,
+should appear in All items, should be able to serve a goal and to block a
+task, and should be correctable through the same editor. A new entity would
+have had to re-earn all of that, and would have made "capture is the only way
+in" false.
+
+`Item` therefore gains `plannedWeek` and, optionally, `plannedDay`. Neither is
+`Classified`: planning a week is a decision, not a guess about a sentence, so
+no model may set either.
+
+**Scheduled, not ranked.** `Scoring.appearsInPlan` excludes a week task from
+`ranked` and everything derived from it, exactly as it excludes an idea and as
+`Commitment` is excluded structurally. The user already decided to do it; it
+should not also be competing to be "the one thing to do next".
+
+It still blocks. An open week task that blocks a task is still named as that
+task's blocker — the same half of the ideas decision that is easy to lose.
+
+### D6 — `plannedDay` is an intention; `dueAt` stays a deadline
+
+The first design pinned a week task to a day using `dueAt`, with a rule that
+such an item appears in the daily ranking **only** on that day and never
+becomes overdue.
+
+**Rejected.** It would have made `dueAt` mean two different things depending
+on whether `plannedWeek` was set, so every future reader of `dueAt` — the
+review stats, the calendar, a notification, an iOS app not yet written — would
+need to know to check a second field. The one that forgot would produce a bug
+that reads as corrupt data rather than as a missing condition. It also created
+a membership rule that depended on *what day it is*, which nothing else in
+scoring does.
+
+So `plannedDay` is its own field. `dueAt` keeps exactly one meaning
+everywhere: a deadline, which creates pressure, climbs the ranking, and goes
+overdue. `plannedDay` creates no pressure and never goes overdue; it simply
+stops being today. An item may carry both — a real deadline and a day you mean
+to get to it.
+
+**Consequence, stated so it is not discovered:** a pinned week task will never
+show as overdue in any view. Missing it is judged at the end of the week, not
+that evening.
+
+### D7 — Week tasks carry, and archive at three weeks
+
+A week task not finished stays, ageing in whole weeks: `1 week old`, `2 weeks
+old`. At **three** weeks it leaves the main list for the archive.
+
+**Three, not two**, because the product shows two escalating nudges and
+archiving at two would mean the louder one was never seen. A task gets a full
+week of being conspicuously late before it is moved aside.
+
+Archiving is **derived, not stored**: archived means `weeksOld >=
+archiveAfterWeeks`. Un-archiving is replanning it into the current week, which
+resets the age by construction — so there is no flag to set, nothing to
+migrate, and no way for a stored flag to disagree with the age.
+
+Nothing is ever deleted.
+
 ### D3 — Calendar quarters
 
 `2026-Q1` is January–March, not the Indian financial year. These are personal

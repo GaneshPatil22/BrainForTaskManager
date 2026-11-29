@@ -37,7 +37,9 @@ enum Fixtures {
         effort: EffortBucket = .unknown,
         due: Date? = nil,
         status: ItemStatus = .open,
-        type: ItemType? = nil
+        type: ItemType? = nil,
+        plannedWeek: CalendarWeek? = nil,
+        plannedDay: CalendarDay? = nil
     ) -> Item {
         Item(
             id: gen.next(), title: title,
@@ -45,6 +47,7 @@ enum Fixtures {
             status: status,
             effort: Classified(effort, confidence: 1, tier: .user),
             dueAt: due.map { Classified($0, confidence: 1, tier: .t0) } ?? .unknown(),
+            plannedWeek: plannedWeek, plannedDay: plannedDay,
             createdAt: now)
     }
 

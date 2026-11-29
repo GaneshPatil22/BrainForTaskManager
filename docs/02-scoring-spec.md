@@ -115,7 +115,15 @@ Applied in order until one discriminates. The last key guarantees no ties ever:
 
 Invariant 4 of `01-domain.md` depends on key 5.
 
-## What the plan contains — membership by type
+## What the plan contains — membership
+
+Two independent rules keep things out of the ranking. **By type**, below: an
+idea is not a thing to do. **By plan**, added with week tasks: an item the user
+has already scheduled into a week is not a candidate for "what next", for the
+same reason a commitment is not. `Scoring.appearsInPlan` applies both, and is
+deliberately *not* day-dependent — see `docs/15-planner.md`, D5.
+
+## Membership by type
 
 The plan answers *"what should I do next"*, and **an idea is not a thing to
 do.** Open items whose type is `idea` or `note` are **not ranked**, and are

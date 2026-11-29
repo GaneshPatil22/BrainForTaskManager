@@ -46,6 +46,23 @@ public struct BrainOutputs: Sendable {
     /// working as intended.
     public let commitments: [ScheduledCommitment]
 
+    /// The week this day falls in, in the user's zone.
+    public let week: CalendarWeek
+
+    /// Open week tasks for this week and the unarchived weeks before it,
+    /// oldest first (`WeekTasks.swift`).
+    ///
+    /// Never in `ranked`: a week task is scheduled, like a commitment.
+    public let weekTasks: [WeekTask]
+
+    /// Items the user planned for **today** specifically.
+    ///
+    /// A separate list on purpose. These are shown beside the ranked
+    /// candidates, never merged into them — they carry no rank and no score,
+    /// and one list containing both would read as an ordering nothing
+    /// computed.
+    public let plannedToday: [Item]
+
     /// The highlighted pick: the top **startable** item.
     ///
     /// Deliberately not `ranked.first`. A blocked item can legitimately rank
@@ -125,6 +142,7 @@ public enum Brain {
         // The user's today, from the calendar's own zone — the same day the
         // scoring used to decide whether a period goal has lapsed.
         let today = CalendarDay(now, in: calendar.timeZone)
+        let week = CalendarWeek(today)
         let scheduled = Commitment.scheduled(
             commitments, on: today,
             completed: { completed[$0.id] ?? [] },
@@ -133,7 +151,9 @@ public enum Brain {
         return BrainOutputs(
             ranked: ranked, startable: startable,
             quickWins: quickWins, blocked: blocked,
-            day: today, commitments: scheduled)
+            day: today, commitments: scheduled, week: week,
+            weekTasks: Self.weekTasks(graph: graph, on: week),
+            plannedToday: Self.planned(graph: graph, on: today))
     }
 
     /// Low effort **and** leverage at or above the median of the candidates.

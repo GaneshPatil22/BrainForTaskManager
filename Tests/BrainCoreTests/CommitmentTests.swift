@@ -484,4 +484,65 @@ struct CommitmentTests {
             RecurrenceRule.quarterlyOnNthWeekday(n: 1, weekday: .saturday).text
                 == "Quarterly on the 1st Saturday")
     }
+
+    // MARK: - Weekday sets
+
+    @Test("An empty weekday set cannot be built")
+    func emptyWeekdaySetRefused() {
+        #expect(WeekdaySet([]) == nil)
+        #expect(WeekdaySet([.monday]) != nil)
+    }
+
+    @Test("An empty weekday set cannot be decoded either")
+    func emptyWeekdaySetRefusedByDecoder() throws {
+        let empty = Data("[]".utf8)
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(WeekdaySet.self, from: empty)
+        }
+        let round = try JSONDecoder().decode(
+            WeekdaySet.self, from: try JSONEncoder().encode(WeekdaySet.weekdays))
+        #expect(round == .weekdays)
+    }
+
+    @Test("Office work on weekdays falls Monday to Friday and never at the weekend")
+    func weekdaysRule() {
+        let office = Self.commitment(.weeklyOnDays(.weekdays), kind: .block, minutes: 180)
+        // 2026-11-23 is a Monday.
+        #expect(office.falls(on: Self.day(2026, 11, 23)))
+        #expect(office.falls(on: Self.day(2026, 11, 24)))
+        #expect(office.falls(on: Self.day(2026, 11, 25)))
+        #expect(office.falls(on: Self.day(2026, 11, 26)))
+        #expect(office.falls(on: Self.day(2026, 11, 27)))
+        #expect(!office.falls(on: Self.day(2026, 11, 28)), "Saturday")
+        #expect(!office.falls(on: Self.day(2026, 11, 29)), "Sunday")
+        #expect(
+            office.days(from: Self.day(2026, 11, 23), through: Self.day(2026, 11, 29)).count == 5)
+    }
+
+    @Test("A scattered set fires on exactly its own days")
+    func scatteredWeekdaySet() {
+        let gym = Self.commitment(.weeklyOnDays(WeekdaySet([.monday, .wednesday, .friday])!))
+        let week = gym.days(from: Self.day(2026, 11, 23), through: Self.day(2026, 11, 29))
+        #expect(week == [Self.day(2026, 11, 23), Self.day(2026, 11, 25), Self.day(2026, 11, 27)])
+    }
+
+    @Test("A one-day set behaves exactly like weeklyOn")
+    func singleDaySetMatchesWeeklyOn() {
+        let one = Self.commitment(.weeklyOnDays(WeekdaySet([.sunday])!))
+        let old = Self.commitment(.weeklyOn(.sunday))
+        let from = Self.day(2026, 1, 1)
+        let through = Self.day(2026, 12, 31)
+        #expect(one.days(from: from, through: through) == old.days(from: from, through: through))
+    }
+
+    @Test("Weekday-set text reads as a person would say it")
+    func weekdaySetText() {
+        #expect(RecurrenceRule.weeklyOnDays(.weekdays).text == "Every weekday")
+        #expect(RecurrenceRule.weeklyOnDays(.weekend).text == "Every weekend")
+        #expect(RecurrenceRule.weeklyOnDays(.everyDay).text == "Every day")
+        #expect(
+            RecurrenceRule.weeklyOnDays(WeekdaySet([.monday, .wednesday, .friday])!).text
+                == "Every Monday, Wednesday and Friday")
+        #expect(RecurrenceRule.weeklyOnDays(WeekdaySet([.tuesday])!).text == "Every Tuesday")
+    }
 }

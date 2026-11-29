@@ -33,6 +33,52 @@ public enum Weekday: Int, Hashable, Sendable, Codable, CaseIterable {
     }
 }
 
+// MARK: - WeekdaySet
+
+/// One or more weekdays. **Never empty**, and that is the whole reason this
+/// type exists rather than a bare `Set<Weekday>`.
+///
+/// A commitment that recurs on no days at all is not a commitment; it is a row
+/// that silently never fires. `RecurrenceRule.weeklyOnDays` therefore takes
+/// this instead of a set, so the empty case cannot be constructed, cannot be
+/// decoded, and cannot reach `matches`.
+public struct WeekdaySet: Hashable, Sendable, Codable {
+    public let days: Set<Weekday>
+
+    /// Nil for an empty set. The only way in.
+    public init?(_ days: Set<Weekday>) {
+        guard !days.isEmpty else { return nil }
+        self.days = days
+    }
+
+    /// Monday to Friday. The office-work shape.
+    public static let weekdays = WeekdaySet([.monday, .tuesday, .wednesday, .thursday, .friday])!
+    public static let weekend = WeekdaySet([.saturday, .sunday])!
+    public static let everyDay = WeekdaySet(Set(Weekday.allCases))!
+
+    public func contains(_ weekday: Weekday) -> Bool { days.contains(weekday) }
+
+    /// Ascending from Sunday, matching `Weekday`'s own numbering.
+    public var sorted: [Weekday] { days.sorted { $0.rawValue < $1.rawValue } }
+
+    /// Decoding enforces the same invariant as `init?`: a stored empty set is
+    /// corrupt data, not a commitment that never fires.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let decoded = try container.decode(Set<Weekday>.self)
+        guard let set = WeekdaySet(decoded) else {
+            throw DecodingError.dataCorruptedError(
+                in: container, debugDescription: "a WeekdaySet cannot be empty")
+        }
+        self = set
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(days)
+    }
+}
+
 // MARK: - CalendarDay
 
 /// A day on the wall calendar: no time, no zone, no offset.
@@ -140,7 +186,18 @@ public enum RecurrenceRule: Hashable, Sendable, Codable {
     /// Read 10 pages, ukulele, move body, the 3-line journal.
     case daily
     /// The Sunday plan-and-review; the Friday office block.
+    ///
+    /// **Kept alongside `weeklyOnDays` rather than folded into it.** One day
+    /// is the common case, it reads better in `text`, and the storage column
+    /// for it (`commitments.rule_weekday`) already exists and already holds
+    /// rows — making it sugar would mean a data migration to buy nothing.
     case weeklyOn(Weekday)
+    /// Office work on Monday to Friday; gym on Monday, Wednesday, Friday.
+    ///
+    /// Five separate `weeklyOn` commitments would express Mon-Fri too, at the
+    /// cost of five streaks, five rows to edit, and five things to pause for
+    /// one week of leave.
+    case weeklyOnDays(WeekdaySet)
     /// Rent on the 4th, loan on the 9th. **Clamped**, not skipped: a
     /// commitment on the 31st falls on the 30th in a 30-day month and on the
     /// 28th or 29th in February. Skipping would silently drop a rent payment
@@ -161,6 +218,8 @@ public enum RecurrenceRule: Hashable, Sendable, Codable {
             true
         case .weeklyOn(let weekday):
             day.weekday == weekday
+        case .weeklyOnDays(let set):
+            set.contains(day.weekday)
         case .monthlyOnDay(let wanted):
             day.day == min(max(wanted, 1), day.lastDayOfMonth)
         case .monthlyOnNthWeekday(let n, let weekday):
@@ -175,10 +234,22 @@ public enum RecurrenceRule: Hashable, Sendable, Codable {
         switch self {
         case .daily: "Every day"
         case .weeklyOn(let w): "Every \(w.name)"
+        case .weeklyOnDays(let set): Self.weekdaysText(set)
         case .monthlyOnDay(let d): "Monthly on the \(Self.ordinal(d))"
         case .monthlyOnNthWeekday(let n, let w): "Monthly on the \(Self.ordinal(n)) \(w.name)"
         case .quarterlyOnNthWeekday(let n, let w): "Quarterly on the \(Self.ordinal(n)) \(w.name)"
         }
+    }
+
+    /// Named shapes first, because "Every weekday" is what a person says and
+    /// "Every Monday, Tuesday, Wednesday, Thursday and Friday" is not.
+    static func weekdaysText(_ set: WeekdaySet) -> String {
+        if set == .everyDay { return "Every day" }
+        if set == .weekdays { return "Every weekday" }
+        if set == .weekend { return "Every weekend" }
+        let names = set.sorted.map(\.name)
+        guard let last = names.last, names.count > 1 else { return "Every \(names[0])" }
+        return "Every " + names.dropLast().joined(separator: ", ") + " and " + last
     }
 
     static func ordinal(_ n: Int) -> String {

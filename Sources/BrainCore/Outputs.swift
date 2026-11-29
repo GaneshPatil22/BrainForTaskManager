@@ -37,6 +37,13 @@ public struct BrainOutputs: Sendable {
     ///
     /// Commitments are *scheduled*: the user already decided them, so they are
     /// never scored, never ranked and never compete with captured work.
+    ///
+    /// **Contains carried occurrences as well as today's** (`docs/15-planner.md`,
+    /// D2a): an unresolved payment or ritual appears here every day until it is
+    /// settled, with `isCarried` true and `daysLate` set. A caller that wants
+    /// only what falls today must filter on `isCarried` — several tests did
+    /// not, and said so loudly when this landed, which is the behaviour change
+    /// working as intended.
     public let commitments: [ScheduledCommitment]
 
     /// The highlighted pick: the top **startable** item.
@@ -72,12 +79,19 @@ public enum Brain {
     ///   - completed: completed occurrence days per commitment id. Absent
     ///     means none — a missing entry is never an error, because a missed
     ///     day is stored as nothing at all (`docs/15-planner.md`, D2).
+    ///   - resolved: days settled **any** way — done, skipped or moved away.
+    ///     Only these stop a payment or ritual carrying forward (D2a). Nil
+    ///     falls back to `completed`, which is right only for a caller with no
+    ///     concept of skipping; **a caller that stores skips and moves must
+    ///     pass this**, or a deliberately skipped payment follows the user for
+    ///     fifteen days.
     public static func compute(
         graph: BrainGraph, now: Date, calendar: Calendar,
         weights: ScoringWeights = .default,
         policy: EdgePolicy = .default,
         commitments: [Commitment] = [],
-        completed: [ULID: Set<CalendarDay>] = [:]
+        completed: [ULID: Set<CalendarDay>] = [:],
+        resolved: [ULID: Set<CalendarDay>]? = nil
     ) -> BrainOutputs {
         let breakdowns = Scoring.rank(
             graph: graph, now: now, calendar: calendar,
@@ -111,9 +125,10 @@ public enum Brain {
         // The user's today, from the calendar's own zone — the same day the
         // scoring used to decide whether a period goal has lapsed.
         let today = CalendarDay(now, in: calendar.timeZone)
-        let scheduled = Commitment.scheduled(commitments, on: today) {
-            completed[$0.id] ?? []
-        }
+        let scheduled = Commitment.scheduled(
+            commitments, on: today,
+            completed: { completed[$0.id] ?? [] },
+            resolved: resolved.map { table in { table[$0.id] ?? [] } })
 
         return BrainOutputs(
             ranked: ranked, startable: startable,

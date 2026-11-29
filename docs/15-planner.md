@@ -73,6 +73,10 @@ installed.
 
 ### D2 — A missed day is forgiving daily, visible weekly
 
+> **Superseded in part by D2a (2026-11-29).** Still in force for habits and
+> blocks. Payments and rituals now carry. The reasoning below is why habits
+> still do not, so it is kept rather than rewritten.
+
 Yesterday's unread 10 pages does **not** carry forward as debt. Tomorrow shows
 one fresh occurrence and the streak resets. The Sunday review surfaces the
 pattern ("4 of 7 on reading").
@@ -81,6 +85,46 @@ pattern ("4 of 7 on reading").
 the expected occurrences; persisted rows give the actuals; *missed = expected
 minus actual*. D2 and D1 reinforce each other — the forgiving model is also
 the cheap one.
+
+### D2a — Payments and rituals carry; habits and blocks still do not
+
+**Accepted 2026-11-29 (Ganesh).** D2 applied one rule to all four kinds, and
+one rule was wrong.
+
+For a **habit** or a **block**, D2 is right and stays: yesterday's unread ten
+pages are gone, tomorrow shows one fresh occurrence, the streak resets, and
+the Sunday review surfaces the pattern. A planner that greets you with nine
+red rows from last week is one you stop opening, and that failure mode is
+worse than any amount of forgetting.
+
+For a **payment** or a **ritual** it is wrong. An unpaid rent that silently
+vanishes from the screen is the opposite of useful, and a weekly review does
+not stop being owed because Sunday ended. These two are dated for a reason —
+which is already why `Commitment.scheduled` sorts them first.
+
+| Kind | Missed |
+|---|---|
+| `habit`, `block` | Nothing carries. Streak resets. Visible in the review. |
+| `payment`, `ritual` | Carries to every following day until resolved, showing how late it is. Stops at **15 days** and moves to the archive. |
+
+**Resolved, not done.** A skip and a move are resolutions: a deliberately
+skipped review must not nag. `completed` (done only) still drives streaks,
+where a skip must not count as a success; a second input, `resolved`, drives
+carrying. Passing only the first makes skips carry, so the parameter is
+documented as required for any caller that stores skips.
+
+**Why 15 days.** "Until done" with no bound means a payment ticked off in 2029
+is still on the screen, and the scan that finds it grows for as long as the app
+is installed. Fifteen days covers a holiday and keeps the list readable.
+
+**The archive is derived, not stored.** A miss still needs no row — D1 and D2's
+cheap model survives intact. `missedBeyondHorizon` computes it, and
+un-archiving one is an ordinary *move to today*, a state the schema already
+has. No `missed` state was added anywhere.
+
+**Committed minutes exclude carried items.** A rent due eleven days ago does
+not consume today's hours; counting it would shrink the day for a payment that
+takes two minutes to make.
 
 ### D3 — Calendar quarters
 

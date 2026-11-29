@@ -456,15 +456,25 @@ struct CommitmentTests {
         #expect(counts["loan"] == 1)
 
         // The 4th is both a Friday and rent day: 3 habits + block + rent.
+        //
+        // `scheduled` also returns payments and rituals missed inside the
+        // carry horizon (D2a), so the counts below filter to what actually
+        // *falls* on the day — which is what this test is about. Nothing here
+        // is marked done, so the two unobserved Sundays before the 4th come
+        // back as carried, and that is asserted rather than hidden.
         let fourth = Commitment.scheduled(all, on: Self.day(2026, 12, 4), completed: { _ in [] })
-        #expect(fourth.count == 5)
+        #expect(fourth.filter { !$0.isCarried }.count == 5)
         #expect(fourth.first?.commitment.kind == .payment)
         #expect(Commitment.committedMinutes(fourth) == 20 + 20 + 5 + 180 + 5)
+        #expect(
+            fourth.filter(\.isCarried).map(\.originalDay)
+                == [Self.day(2026, 11, 22), Self.day(2026, 11, 29)],
+            "the two Sunday reviews inside the 15-day horizon")
 
         // The 5th is the first Saturday: 3 habits + the month review.
         let fifth = Commitment.scheduled(all, on: Self.day(2026, 12, 5), completed: { _ in [] })
         #expect(fifth.map(\.commitment.title).contains("month plan and review"))
-        #expect(fifth.count == 4)
+        #expect(fifth.filter { !$0.isCarried }.count == 4)
     }
 
     @Test("Rule text reads as a person would say it")
@@ -544,5 +554,145 @@ struct CommitmentTests {
             RecurrenceRule.weeklyOnDays(WeekdaySet([.monday, .wednesday, .friday])!).text
                 == "Every Monday, Wednesday and Friday")
         #expect(RecurrenceRule.weeklyOnDays(WeekdaySet([.tuesday])!).text == "Every Tuesday")
+    }
+
+    // MARK: - Carrying a missed payment or ritual (D2a)
+
+    /// Rent on the 4th, a weekly Sunday review, a daily habit and a Friday block.
+    static func carrySet() -> [Commitment] {
+        var gen = ULIDGenerator(seed: 11)
+        func make(_ title: String, _ kind: CommitmentKind, _ rule: RecurrenceRule) -> Commitment {
+            Commitment(
+                id: gen.next(), title: title, kind: kind, rule: rule, minutes: 30,
+                startOn: day(2026, 1, 1))
+        }
+        return [
+            make("rent", .payment, .monthlyOnDay(4)),
+            make("weekly review", .ritual, .weeklyOn(.sunday)),
+            make("read 10 pages", .habit, .daily),
+            make("office", .block, .weeklyOnDays(.weekdays)),
+        ]
+    }
+
+    @Test("A missed payment carries, and says how late it is")
+    func paymentCarries() {
+        // Rent fell on 4 November and was not paid. Today is the 7th.
+        let rows = Commitment.scheduled(
+            Self.carrySet(), on: Self.day(2026, 11, 7), completed: { _ in [] })
+        let rent = rows.filter { $0.commitment.title == "rent" }
+        #expect(rent.count == 1)
+        #expect(rent[0].isCarried)
+        #expect(rent[0].daysLate == 3)
+        #expect(rent[0].originalDay == Self.day(2026, 11, 4))
+        #expect(rent[0].day == Self.day(2026, 11, 7))
+    }
+
+    @Test("Paying it clears it from every later day")
+    func paymentDoneStopsCarrying() {
+        let paid: Set<CalendarDay> = [Self.day(2026, 11, 4)]
+        for offset in 1...10 {
+            let rows = Commitment.scheduled(
+                Self.carrySet(), on: Self.day(2026, 11, 4).adding(days: offset),
+                completed: { $0.kind == .payment ? paid : [] })
+            #expect(!rows.contains { $0.commitment.title == "rent" }, "day +\(offset)")
+        }
+    }
+
+    @Test("A skipped ritual never carries, but only when skips are passed in")
+    func skippedRitualDoesNotCarry() {
+        // Starts on the Sunday itself, so 1 November is the only occurrence
+        // behind `today` and the test cannot pass or fail for another reason.
+        var gen = ULIDGenerator(seed: 23)
+        let review = Commitment(
+            id: gen.next(), title: "weekly review", kind: .ritual,
+            rule: .weeklyOn(.sunday), minutes: 45, startOn: Self.day(2026, 11, 1))
+        let sunday: Set<CalendarDay> = [Self.day(2026, 11, 1)]
+        let today = Self.day(2026, 11, 3)
+
+        let skipped = Commitment.scheduled(
+            [review], on: today, completed: { _ in [] }, resolved: { _ in sunday })
+        #expect(skipped.isEmpty, "a skip is a resolution, not a miss")
+
+        // The trap the doc comment warns about: a caller that knows about
+        // skips but does not pass them gets the skip nagging for 15 days.
+        let forgotten = Commitment.scheduled([review], on: today, completed: { _ in [] })
+        #expect(forgotten.count == 1)
+        #expect(forgotten[0].isCarried)
+
+        // And a genuine miss still carries when skips are passed correctly.
+        let missed = Commitment.scheduled(
+            [review], on: today, completed: { _ in [] }, resolved: { _ in [] })
+        #expect(missed.count == 1)
+        #expect(missed[0].daysLate == 2)
+    }
+
+    @Test("Habits and blocks never carry, however many are missed")
+    func habitsAndBlocksNeverCarry() {
+        let rows = Commitment.scheduled(
+            Self.carrySet(), on: Self.day(2026, 11, 20), completed: { _ in [] })
+        let habit = rows.filter { $0.commitment.title == "read 10 pages" }
+        let block = rows.filter { $0.commitment.title == "office" }
+        #expect(habit.count == 1, "today's occurrence only")
+        #expect(habit.allSatisfy { !$0.isCarried })
+        #expect(block.count == 1, "20 Nov 2026 is a Friday")
+        #expect(block.allSatisfy { !$0.isCarried })
+    }
+
+    @Test("Carrying stops at the horizon, and the archive picks it up")
+    func horizonBoundary() {
+        let set = Self.carrySet()
+        let missed = Self.day(2026, 11, 4)
+
+        let lastCarried = Commitment.scheduled(
+            set, on: missed.adding(days: 15), completed: { _ in [] })
+        #expect(lastCarried.contains { $0.commitment.title == "rent" && $0.daysLate == 15 })
+
+        let dropped = Commitment.scheduled(
+            set, on: missed.adding(days: 16), completed: { _ in [] })
+        #expect(!dropped.contains { $0.commitment.title == "rent" })
+
+        let archived = Commitment.missedBeyondHorizon(
+            set, on: missed.adding(days: 16), resolved: { _ in [] })
+        #expect(archived.contains { $0.commitment.title == "rent" && $0.originalDay == missed })
+
+        let notYetArchived = Commitment.missedBeyondHorizon(
+            set, on: missed.adding(days: 15), resolved: { _ in [] })
+        #expect(
+            !notYetArchived.contains { $0.commitment.title == "rent" && $0.originalDay == missed })
+    }
+
+    @Test("Today's own occurrence is never a miss: the day is not over")
+    func todayIsNotLate() {
+        // 4 November 2026 is rent day itself.
+        let rows = Commitment.scheduled(
+            Self.carrySet(), on: Self.day(2026, 11, 4), completed: { _ in [] })
+        let rent = rows.filter { $0.commitment.title == "rent" }
+        #expect(rent.count == 1)
+        #expect(!rent[0].isCarried)
+        #expect(rent[0].daysLate == 0)
+    }
+
+    @Test("Carried items do not eat into today's committed minutes")
+    func carriedMinutesExcluded() {
+        let rows = Commitment.scheduled(
+            Self.carrySet(), on: Self.day(2026, 11, 6), completed: { _ in [] })
+        #expect(rows.contains { $0.isCarried }, "rent is two days late")
+        // 6 Nov 2026 is a Friday: the daily habit and the office block fall
+        // today, 30 minutes each. The carried rent must not be counted.
+        #expect(Commitment.committedMinutes(rows) == 60)
+    }
+
+    @Test("Payments and rituals come first, oldest first inside a kind")
+    func carryOrder() {
+        let rows = Commitment.scheduled(
+            Self.carrySet(), on: Self.day(2026, 11, 6), completed: { _ in [] })
+        let kinds = rows.map(\.commitment.kind)
+        #expect(
+            kinds
+                == kinds.sorted {
+                    (Commitment.kindOrder[$0] ?? 9) < (Commitment.kindOrder[$1] ?? 9)
+                })
+        let rituals = rows.filter { $0.commitment.kind == .ritual }.map(\.originalDay)
+        #expect(rituals == rituals.sorted())
     }
 }

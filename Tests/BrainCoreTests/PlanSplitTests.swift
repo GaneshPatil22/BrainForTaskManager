@@ -105,9 +105,26 @@ struct PlanSplitTests {
         #expect(outputs.day == Self.today)
         #expect(Self.today.weekday == .monday, "the premise")
         #expect(
-            outputs.commitments.map(\.commitment.title).sorted()
+            outputs.commitments.filter { !$0.isCarried }.map(\.commitment.title).sorted()
                 == ["read 10 pages", "ukulele"])
         #expect(outputs.commitments.allSatisfy { $0.day == Self.today })
+        // Nothing is marked done, so yesterday's Sunday ritual carries into
+        // Monday (D2a). The 4th-of-the-month payment does not: 4 November is
+        // 19 days back, past the 15-day horizon.
+        // A *weekly* ritual missed for three weeks produces three carried
+        // rows, oldest first — one per unresolved occurrence, which is the
+        // honest answer and the one a monthly payment needs. Collapsing them
+        // to "3 missed, oldest 15 days" is a presentation decision and belongs
+        // in the client, not here.
+        let carried = outputs.commitments.filter(\.isCarried)
+        #expect(carried.map(\.commitment.title) == Array(repeating: "plan the week", count: 3))
+        #expect(carried.map(\.daysLate) == [15, 8, 1])
+        #expect(
+            carried.map(\.originalDay)
+                == [Self.day(2026, 11, 8), Self.day(2026, 11, 15), Self.day(2026, 11, 22)])
+        #expect(
+            !carried.contains { $0.commitment.title == "rent" },
+            "4 November is 19 days back, past the horizon")
     }
 
     @Test("A commitment's day comes from the user's zone, not the server's")
@@ -135,10 +152,16 @@ struct PlanSplitTests {
 
         #expect(inKolkata.day == Self.day(2026, 11, 23))
         #expect(inUTC.day == Self.day(2026, 11, 22))
+        // Falling today, not merely present: since D2a an unresolved Sunday
+        // ritual also carries into Monday, so "is it in the list" no longer
+        // answers the question this test is asking.
         #expect(
-            inUTC.commitments.map(\.commitment.title).contains("plan the week"),
+            inUTC.commitments.filter { !$0.isCarried }.map(\.commitment.title)
+                .contains("plan the week"),
             "22 Nov is a Sunday — the wrong day's ritual, which is the point")
-        #expect(!inKolkata.commitments.map(\.commitment.title).contains("plan the week"))
+        #expect(
+            !inKolkata.commitments.filter { !$0.isCarried }.map(\.commitment.title)
+                .contains("plan the week"))
     }
 
     // MARK: - Done, and what is still owed
@@ -161,7 +184,9 @@ struct PlanSplitTests {
             commitments: commitments, completed: [reading.id: [Self.today]])
         #expect(one.committedMinutes == 20, "the finished 20 minutes are not owed")
         #expect(one.commitments.filter(\.done).map(\.commitment.id) == [reading.id])
-        #expect(one.commitments.count == 2, "a done commitment is still shown")
+        #expect(
+            one.commitments.filter { !$0.isCarried }.count == 2,
+            "a done commitment is still shown")
     }
 
     /// A missed day is stored as nothing at all (D2), so a commitment with no
@@ -174,7 +199,7 @@ struct PlanSplitTests {
         let outputs = Brain.compute(
             graph: graph, now: Fixtures.now, calendar: Fixtures.calendar,
             commitments: commitments, completed: [:])
-        #expect(outputs.commitments.count == 2)
+        #expect(outputs.commitments.filter { !$0.isCarried }.count == 2)
         #expect(outputs.commitments.allSatisfy { !$0.done })
     }
 

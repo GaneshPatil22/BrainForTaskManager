@@ -165,6 +165,19 @@ public struct CalendarDay: Hashable, Sendable, Codable, Comparable, CustomString
         return CalendarDay(unchecked: c.year ?? year, c.month ?? month, c.day ?? day)
     }
 
+    /// Whole days from `other` to this day. Negative when `other` is later.
+    ///
+    /// Through `Foundation`, not by multiplying out months: the point of this
+    /// type is that nobody has to remember February.
+    public func daysSince(_ other: CalendarDay) -> Int {
+        guard
+            let a = Self.math.date(
+                from: DateComponents(year: other.year, month: other.month, day: other.day)),
+            let b = Self.math.date(from: DateComponents(year: year, month: month, day: day))
+        else { return 0 }
+        return Self.math.dateComponents([.day], from: a, to: b).day ?? 0
+    }
+
     public static func < (a: CalendarDay, b: CalendarDay) -> Bool {
         (a.year, a.month, a.day) < (b.year, b.month, b.day)
     }
@@ -277,6 +290,23 @@ public enum CommitmentKind: String, Hashable, Sendable, Codable, CaseIterable {
     case payment
     /// The Friday 3-hour office block. Time set aside, not a task.
     case block
+
+    /// Whether a missed occurrence follows the user to later days.
+    ///
+    /// **`docs/15-planner.md` D2a**, which supersedes D2 for these two kinds.
+    /// D2 said a missed day never carries, and that is still right for a habit
+    /// and a block: yesterday's unread pages are gone, the streak resets, and
+    /// nagging about it is how a planner becomes something you stop opening.
+    ///
+    /// It is wrong for a payment and a ritual. An unpaid rent that silently
+    /// disappears from the screen is the opposite of useful, and a skipped
+    /// weekly review does not stop being owed just because Sunday ended.
+    public var carriesWhenMissed: Bool {
+        switch self {
+        case .payment, .ritual: true
+        case .habit, .block: false
+        }
+    }
 }
 
 /// A standing decision: something the user committed to once, that recurs.
@@ -428,35 +458,135 @@ public struct Commitment: Hashable, Sendable, Identifiable {
 /// commitments section is built from.
 public struct ScheduledCommitment: Hashable, Sendable {
     public let commitment: Commitment
+    /// **The day this is being shown on**, which is not always the day it fell
+    /// on. Keeping this meaning is why `originalDay` was added beside it
+    /// rather than this one being redefined: every existing caller that reads
+    /// `day` as "the day on screen" stays correct.
     public let day: CalendarDay
+    /// The day the occurrence actually fell on. Equal to `day` unless carried.
+    public let originalDay: CalendarDay
     public let done: Bool
 
-    public init(commitment: Commitment, day: CalendarDay, done: Bool) {
+    public init(
+        commitment: Commitment, day: CalendarDay, done: Bool,
+        originalDay: CalendarDay? = nil
+    ) {
         self.commitment = commitment
         self.day = day
+        self.originalDay = originalDay ?? day
         self.done = done
     }
+
+    /// This is a miss being carried forward, not today's own occurrence.
+    public var isCarried: Bool { originalDay != day }
+
+    /// How many days late. Zero for today's own occurrence.
+    public var daysLate: Int { max(0, day.daysSince(originalDay)) }
 }
 
 extension Commitment {
-    /// What is committed on one day, in a stable order: payments and rituals
-    /// first (they are dated for a reason), then blocks, then habits, each
-    /// group by id so the order never jitters between calls.
+    /// How long a missed payment or ritual keeps following the user before it
+    /// moves to the archive (`docs/15-planner.md`, D2a).
+    ///
+    /// **A horizon is not optional here.** "Until done" with no bound means a
+    /// payment ticked off in 2029 is still on the screen, and the scan that
+    /// finds it grows for as long as the app is installed. Fifteen days is
+    /// long enough to cover a holiday and short enough that the list stays
+    /// something a person reads rather than scrolls past.
+    public static let carryHorizonDays = 15
+
+    /// How far back the archive looks. Bounded for the same reason, one order
+    /// of magnitude further out.
+    public static let archiveLookBackDays = 365
+
+    /// The kind order payments and rituals are shown in: they are dated for a
+    /// reason, so they come before the things that merely recur.
+    static let kindOrder: [CommitmentKind: Int] = [
+        .payment: 0, .ritual: 1, .block: 2, .habit: 3,
+    ]
+
+    /// What is committed on one day: the occurrences that fall on it, plus any
+    /// payment or ritual missed within the carry horizon.
+    ///
+    /// - Parameters:
+    ///   - completed: days marked **done**. Drives `done` and, elsewhere,
+    ///     streaks — where a skip must not count as a success.
+    ///   - resolved: days that are **settled one way or another** — done,
+    ///     skipped, or moved somewhere else. Only these stop an occurrence
+    ///     carrying. Defaults to `completed`, which is correct only for a
+    ///     caller that has no concept of skipping; **a caller that stores
+    ///     skips and moves must pass this**, or a deliberately skipped payment
+    ///     will follow the user for fifteen days.
+    ///
+    /// Order is stable: kind first, then oldest first inside a kind, so the
+    /// thing that has been owed longest is read first and the order never
+    /// jitters between calls.
     public static func scheduled(
         _ commitments: [Commitment], on day: CalendarDay,
-        completed: (Commitment) -> Set<CalendarDay>
+        completed: (Commitment) -> Set<CalendarDay>,
+        resolved: ((Commitment) -> Set<CalendarDay>)? = nil,
+        carryHorizonDays: Int = Commitment.carryHorizonDays
     ) -> [ScheduledCommitment] {
-        let order: [CommitmentKind: Int] = [.payment: 0, .ritual: 1, .block: 2, .habit: 3]
-        return
-            commitments
-            .filter { $0.falls(on: day) }
-            .sorted {
-                (order[$0.kind] ?? 9, $0.id) < (order[$1.kind] ?? 9, $1.id)
-            }
-            .map {
+        // A local function, not `resolved ?? completed`: coalescing would
+        // convert the non-escaping `completed` into a generic parameter the
+        // compiler must assume can escape.
+        func settled(_ commitment: Commitment) -> Set<CalendarDay> {
+            resolved?(commitment) ?? completed(commitment)
+        }
+        var out: [ScheduledCommitment] = []
+
+        for commitment in commitments where commitment.falls(on: day) {
+            out.append(
                 ScheduledCommitment(
-                    commitment: $0, day: day, done: completed($0).contains(day))
+                    commitment: commitment, day: day,
+                    done: completed(commitment).contains(day)))
+        }
+
+        for commitment in commitments where commitment.kind.carriesWhenMissed {
+            let settledDays = settled(commitment)
+            // `day` itself is excluded: today is not over, so it is not a miss.
+            for missed in commitment.days(
+                from: day.adding(days: -carryHorizonDays), through: day.adding(days: -1))
+            where !settledDays.contains(missed) {
+                out.append(
+                    ScheduledCommitment(
+                        commitment: commitment, day: day, done: false, originalDay: missed))
             }
+        }
+
+        return out.sorted {
+            (kindOrder[$0.commitment.kind] ?? 9, $0.originalDay, $0.commitment.id)
+                < (kindOrder[$1.commitment.kind] ?? 9, $1.originalDay, $1.commitment.id)
+        }
+    }
+
+    /// Payments and rituals missed **longer ago than the carry horizon**: the
+    /// archive's half of D2a.
+    ///
+    /// Derived, never stored. A miss is still expected minus actual, exactly
+    /// as D2 established, so nothing here needs a row — which is also why
+    /// un-archiving one is an ordinary move to today rather than a new state.
+    public static func missedBeyondHorizon(
+        _ commitments: [Commitment], on day: CalendarDay,
+        resolved: (Commitment) -> Set<CalendarDay>,
+        carryHorizonDays: Int = Commitment.carryHorizonDays,
+        lookBackDays: Int = Commitment.archiveLookBackDays
+    ) -> [ScheduledCommitment] {
+        var out: [ScheduledCommitment] = []
+        for commitment in commitments where commitment.kind.carriesWhenMissed {
+            let settledDays = resolved(commitment)
+            for missed in commitment.days(
+                from: day.adding(days: -lookBackDays),
+                through: day.adding(days: -(carryHorizonDays + 1)))
+            where !settledDays.contains(missed) {
+                out.append(
+                    ScheduledCommitment(
+                        commitment: commitment, day: day, done: false, originalDay: missed))
+            }
+        }
+        return out.sorted {
+            ($0.originalDay, $0.commitment.id) < ($1.originalDay, $1.commitment.id)
+        }
     }
 
     /// Minutes already committed on a day, counting only what is not done.
@@ -464,7 +594,12 @@ extension Commitment {
     /// This is the number B-01 subtracts before Brain offers more work: a
     /// planner that recommends a four-hour task into a day with three hours
     /// of commitments left is worse than no planner.
+    ///
+    /// **Carried items are excluded.** A rent that was due eleven days ago
+    /// does not consume today's hours, and counting it would shrink the day
+    /// for a payment that takes two minutes to make.
     public static func committedMinutes(_ scheduled: [ScheduledCommitment]) -> Int {
-        scheduled.filter { !$0.done }.reduce(0) { $0 + $1.commitment.minutes }
+        scheduled.filter { !$0.done && !$0.isCarried }
+            .reduce(0) { $0 + $1.commitment.minutes }
     }
 }
